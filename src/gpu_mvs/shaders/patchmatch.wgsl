@@ -20,7 +20,8 @@ struct Params {
     parity: u32,
     samples: u32,
     seed: u32,
-    row0: u32,  // first row of this band (a dispatch can cover only some rows)
+    row0: u32,  // first row of this job (a job can cover one block of tiles)
+    col0: u32,  // first column of this job
 };
 
 @group(0) @binding(0) var<storage, read> P: Params;
@@ -174,7 +175,7 @@ fn consider(px: u32, py: u32, z: f32, n: vec3<f32>,
 
 @compute @workgroup_size(16, 16, 1)
 fn init_state(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let x = gid.x;
+    let x = gid.x + P.col0;
     let y = gid.y + P.row0;
     if (x >= P.width || y >= P.height) {
         return;
@@ -200,7 +201,7 @@ fn init_state(@builtin(global_invocation_id) gid: vec3<u32>) {
 // colour (not written in this dispatch) and their own state, so there are no races.
 @compute @workgroup_size(16, 16, 1)
 fn sweep(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let x = gid.x;
+    let x = gid.x + P.col0;
     let y = gid.y + P.row0;
     if (x >= P.width || y >= P.height) {
         return;

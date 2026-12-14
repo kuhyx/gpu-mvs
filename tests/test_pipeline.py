@@ -53,6 +53,7 @@ def test_run_dense_writes_every_output(dataset_folder, dataset, tmp_path):
     assert any(m.startswith("stage 1") for m in messages)
     assert any(m.startswith("stage 2") for m in messages)
     assert any(m.startswith("fusion:") for m in messages)
+    assert any(m.startswith("gpu shared:") for m in messages)
 
 
 def test_run_dense_needs_registered_images(tmp_path):
@@ -94,3 +95,15 @@ def test_stage2_without_finished_neighbours_keeps_nothing(gpu, dataset, tmp_path
     _stage2(gpu, views, nbs, [0], stage1, tmp_path / "depth", FAST, messages.append)
     assert not np.load(tmp_path / "depth" / "000000.npy").any()
     assert messages == ["stage 2 view 0: 0% consistent, 0 pairs"]
+
+
+def test_greedy_run_matches_the_paced_one(dataset_folder, tmp_path):
+    folders = (dataset_folder / "sparse", dataset_folder / "images")
+    paced = run_dense(*folders, tmp_path / "paced", FAST)
+    messages = []
+    greedy = run_dense(
+        *folders, tmp_path / "greedy", dataclasses.replace(FAST, job_ms=None), messages.append
+    )
+    assert paced["pacing"]["waits"] > 0 and greedy["pacing"] is None
+    assert greedy["points"] == paced["points"]
+    assert not any(m.startswith("gpu shared") for m in messages)

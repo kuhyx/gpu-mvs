@@ -1,8 +1,10 @@
 import numpy as np
 import pytest
 
+from gpu_mvs.gpu import Gpu
 from gpu_mvs.images import to_gray
 from gpu_mvs.neighbours import Selection, seed_map, select_neighbours
+from gpu_mvs.pace import Pacer
 from gpu_mvs.patchmatch import (
     MAX_NEIGHBOURS,
     PatchOptions,
@@ -97,7 +99,7 @@ def test_run_view_checks_the_neighbour_count(gpu, dataset):
         )
 
 
-def test_row_bands_give_the_same_maps_as_one_job(gpu, dataset):
+def _view0_args(gpu, dataset):
     views = make_views(dataset.model)
     ref, nb_views = views[0], [views[1], views[2]]
     gray = {v.index: to_gray(dataset.rgb[v.image_id]) for v in views[:3]}
@@ -110,8 +112,25 @@ def test_row_bands_give_the_same_maps_as_one_job(gpu, dataset):
         depth_range_for(ref, nb_views, dataset.model),
         seed_map(ref, dataset.model),
     )
+    return args
+
+
+def _same(a, b):
+    assert np.array_equal(a.depth, b.depth)
+    assert np.array_equal(a.normal, b.normal)
+    assert np.array_equal(a.cost, b.cost)
+
+
+def test_row_bands_give_the_same_maps_as_one_job(gpu, dataset):
+    args = _view0_args(gpu, dataset)
     whole = run_view(*args, PatchOptions(iterations=2, samples=2))
-    banded = run_view(*args, PatchOptions(iterations=2, samples=2, band_rows=37))
-    assert np.array_equal(whole.depth, banded.depth)
-    assert np.array_equal(whole.normal, banded.normal)
-    assert np.array_equal(whole.cost, banded.cost)
+    _same(whole, run_view(*args, PatchOptions(iterations=2, samples=2, band_rows=37)))
+
+
+def test_paced_jobs_give_the_same_maps_as_one_job(gpu, dataset):
+    whole = run_view(*_view0_args(gpu, dataset), PatchOptions(iterations=2, samples=2))
+    pacer = Pacer(target=1e-9, batch=1e-9)  # jobs too long: they halve every pass
+    paced_gpu = Gpu(pacer=pacer)
+    paced = run_view(*_view0_args(paced_gpu, dataset), PatchOptions(iterations=2, samples=2))
+    _same(whole, paced)
+    assert pacer.tiles("sweep") == 2 and pacer.waits > 100 and pacer.probes > 0

@@ -24,6 +24,7 @@ from gpu_mvs.fusion import FusionOptions, VoxelAccumulator, pixel_footprint, vie
 from gpu_mvs.gpu import Gpu
 from gpu_mvs.images import cache_image, load_rgb, to_gray
 from gpu_mvs.neighbours import Selection, depth_range, seed_map, select_neighbours
+from gpu_mvs.pace import Pacer
 from gpu_mvs.patchmatch import PatchOptions, run_view
 from gpu_mvs.ply import write_ply
 from gpu_mvs.views import View, make_views, observed_points
@@ -44,6 +45,7 @@ class DenseOptions:
     consistency: ConsistencyOptions = field(default_factory=ConsistencyOptions)
     fusion: FusionOptions = field(default_factory=FusionOptions)
     adapter: str | None = None  # substring of the Vulkan adapter name
+    job_ms: float | None = 2.0  # GPU job length on a free GPU, and yield to others (None: greedy)
 
 
 def depth_range_for(ref: View, nbs: Sequence[View], model: Model) -> tuple[float, float] | None:
@@ -175,7 +177,8 @@ def run_dense(
     def gray_of(index: int) -> np.ndarray:
         return to_gray(load_rgb(cache_paths[index]))
 
-    gpu = Gpu(opts.adapter)
+    pacer = None if opts.job_ms is None else Pacer(target=opts.job_ms / 1000.0)
+    gpu = Gpu(opts.adapter, pacer)
     log(f"gpu: {gpu.name}")
     t0 = time.perf_counter()
     done = _stage1(gpu, views, nbs, model, gray_of, out / "stage1", opts, log)
@@ -184,6 +187,10 @@ def run_dense(
     t2 = time.perf_counter()
     fused = _fuse(views, done, out, opts, log)
     t3 = time.perf_counter()
+    if pacer is not None:
+        p = pacer.summary()
+        busy = f"{p['busy_probes']} of {p['probes']} probes found it busy"
+        log(f"gpu shared: {busy}, slept {p['slept']} s")
     summary = {
         "version": __version__,
         "gpu": gpu.name,
@@ -195,6 +202,7 @@ def run_dense(
             "fusion": round(t3 - t2, 3),
             "total": round(time.perf_counter() - started, 3),
         },
+        "pacing": None if pacer is None else pacer.summary(),
         "options": asdict(opts),
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")

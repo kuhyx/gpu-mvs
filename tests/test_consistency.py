@@ -3,15 +3,17 @@ import struct
 import numpy as np
 
 from gpu_mvs.consistency import PAIR_FMT, ConsistencyOptions, fuse_depths, pair_params
+from gpu_mvs.gpu import Gpu
 from gpu_mvs.neighbours import Selection, select_neighbours
+from gpu_mvs.pace import Pacer
 from gpu_mvs.views import make_views
 
 
 def test_pair_params_match_the_shader_struct(dataset):
     views = make_views(dataset.model)
     values = pair_params(views[0], views[1])
-    assert len(values) == len(PAIR_FMT) - 4 + 4  # 4 ints + 22 floats
-    assert struct.calcsize("<" + PAIR_FMT) == 104  # 26 four-byte fields
+    assert len(values) == len(PAIR_FMT) - 2  # 4 ints + 22 floats; the job adds col0, row0
+    assert struct.calcsize("<" + PAIR_FMT) == 112  # 28 four-byte fields
 
 
 def test_consistent_depths_are_kept_and_agree_with_ground_truth(gpu, dataset):
@@ -35,3 +37,12 @@ def test_min_support_drops_pixels_with_too_few_agreeing_views(gpu, dataset):
     pairs = [(views[1], dataset.depth[views[1].image_id])]
     out = fuse_depths(gpu, ref, gt, pairs, ConsistencyOptions(min_support=2))
     assert not out.any()
+
+
+def test_paced_jobs_give_the_same_result_as_one_job(gpu, dataset):
+    views = make_views(dataset.model)
+    pairs = [(views[j], dataset.depth[views[j].image_id]) for j in (1, 2)]
+    gt = dataset.depth[views[0].image_id]
+    whole = fuse_depths(gpu, views[0], gt, pairs, ConsistencyOptions())
+    paced = fuse_depths(Gpu(pacer=Pacer(target=1e-9)), views[0], gt, pairs, ConsistencyOptions())
+    assert np.array_equal(whole, paced)

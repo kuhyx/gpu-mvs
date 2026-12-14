@@ -44,9 +44,11 @@ These flags count the most:
 - `--iterations 8` sets the rounds of PatchMatch.
 - `--cost-max 0.5` drops weak points, and a low cap keeps few but sure points.
 - `--min-views 2` sets the count of photos that must back each depth.
-- `--band-rows 16` sets the rows of each GPU job.
-  Short jobs let the screen draw while the tool runs.
-  `--band-rows 0` sends the whole photo as one job.
+- `--job-ms 2` caps how long each GPU job runs, in ms.
+  The screen draws between two of those short jobs, so it stays smooth.
+  The tool also waits between its jobs while other apps use the GPU.
+- `--greedy` sends each step as one big job.
+  That runs about 1.5 times as fast, but the screen stutters while the tool runs.
 - `--adapter NAME` or `GPU_MVS_ADAPTER` picks the GPU.
 - `uv run gpu-mvs dense --help` lists all the flags.
 

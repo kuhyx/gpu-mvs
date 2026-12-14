@@ -30,6 +30,14 @@ def test_buffer_round_trip(gpu):
     assert gpu.empty(0).size == 4
 
 
+def test_big_buffers_upload_in_chunks(gpu, monkeypatch):
+    monkeypatch.setattr("gpu_mvs.gpu.UPLOAD_CHUNK", 16)
+    data = np.arange(13, dtype=np.float32)  # 52 bytes: chunks of 16, 16, 16, 4
+    assert np.array_equal(gpu.read(gpu.buffer(data)), data)
+    odd = np.arange(7, dtype=np.uint8)  # padded to 8 bytes
+    assert gpu.read(gpu.buffer(odd), np.uint8).tolist() == [0, 1, 2, 3, 4, 5, 6, 0]
+
+
 def test_params_pack_little_endian(gpu):
     raw = gpu.read(gpu.params("If", 3, 1.5), np.uint8).tobytes()
     assert raw == struct.pack("<If", 3, 1.5)

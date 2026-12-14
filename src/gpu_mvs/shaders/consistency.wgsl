@@ -22,6 +22,8 @@ struct Pair {
     max_rel: f32,
     rot: array<f32, 9>,
     t: array<f32, 3>,
+    col0: u32,  // first column of this job (a job can cover one block of tiles)
+    row0: u32,
 };
 
 @group(0) @binding(0) var<storage, read> Q: Pair;
@@ -49,8 +51,8 @@ fn rot_apply_t(v: vec3<f32>) -> vec3<f32> {
 
 @compute @workgroup_size(16, 16, 1)
 fn pair(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let x = gid.x;
-    let y = gid.y;
+    let x = gid.x + Q.col0;
+    let y = gid.y + Q.row0;
     if (x >= Q.width || y >= Q.height) {
         return;
     }

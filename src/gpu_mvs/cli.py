@@ -14,7 +14,7 @@ from gpu_mvs.patchmatch import PatchOptions
 from gpu_mvs.pipeline import DenseOptions, run_dense
 from gpu_mvs.synthetic import make_dataset, write_dataset
 
-BAND_ROWS = 16  # rows per GPU job (one tile row, ~2 ms at 2000 px): the desktop draws between jobs
+JOB_MS = 2.0  # GPU job length on a free GPU: the desktop draws between jobs
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,10 +42,15 @@ def build_parser() -> argparse.ArgumentParser:
     dense.add_argument("--iterations", type=int, default=8, help="PatchMatch iterations")
     dense.add_argument("--samples", type=int, default=5, help="random-search samples per sweep")
     dense.add_argument(
-        "--band-rows",
-        type=int,
-        default=BAND_ROWS,
-        help="image rows per GPU job; small bands keep the desktop smooth, 0 = whole image",
+        "--job-ms",
+        type=float,
+        default=JOB_MS,
+        help="GPU job length in ms; jobs shrink and pause while other programs use the GPU",
+    )
+    dense.add_argument(
+        "--greedy",
+        action="store_true",
+        help="whole-image GPU jobs that never yield: fastest, but the desktop stutters",
     )
     dense.add_argument("--cost-max", type=float, default=0.5)
     dense.add_argument("--voxel-scale", type=float, default=2.0)
@@ -64,12 +69,11 @@ def dense_options(args: argparse.Namespace) -> DenseOptions:
         max_size=args.max_size or None,
         neighbours=args.neighbours,
         cost_max=args.cost_max,
-        patch=PatchOptions(
-            iterations=args.iterations, samples=args.samples, band_rows=args.band_rows
-        ),
+        patch=PatchOptions(iterations=args.iterations, samples=args.samples),
         consistency=ConsistencyOptions(),
         fusion=FusionOptions(voxel_scale=args.voxel_scale, min_views=args.min_views),
         adapter=args.adapter,
+        job_ms=None if args.greedy else args.job_ms,
     )
 
 

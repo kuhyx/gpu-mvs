@@ -26,6 +26,7 @@ With no hint, the tool takes the best GPU that Vulkan lists.
 | `consistency.py`, `shaders/consistency.wgsl` | check each depth map with its neighbours |
 | `fusion.py` | merge the depth maps on a voxel grid |
 | `ply.py` | write the PLY file |
+| `pace.py`, `gpu.py` | split GPU work into short jobs, and yield the GPU to other apps |
 | `pipeline.py` | run all steps and write `summary.json` |
 | `synthetic.py` | draw a fake room with known depth |
 | `cli.py` | the `gpu-mvs` command |
@@ -63,14 +64,43 @@ Then it tries random small steps from its best plane.
 Each new step takes half the size of the last.
 The default run does eight rounds.
 
-The tool splits each half sweep into bands of `16` rows.
-It sends the next band only once the GPU ends the last one.
-A long GPU job holds the GPU, and the screen must wait for it.
-So short jobs keep the desktop smooth while the tool runs.
-The bands of a sweep share one seed, so they give the same maps.
-
 `pipeline.py` drops each depth with a cost past `--cost-max`.
 It saves the depth and the normal maps in `stage1/`.
+
+## Short GPU jobs keep the desktop smooth
+
+The GPU can't pause a job, so the screen waits for each job to end.
+One whole half sweep of a 2000 px photo takes about 190 ms on the RTX 3090.
+So the screen would wait that long, and drop to about six frames a second.
+
+`pace.py` splits each GPU step into blocks of 16 by 16 pixel tiles.
+Each job runs one block, and a job may take at most `--job-ms` (2 ms).
+A job never takes less than about 1 ms, even for one tile.
+And up to about 100 tiles take no more time than one, since the GPU runs them side by side.
+So the tool can't guess the time of a bigger job; it tries it.
+After each pass, a block that fit the cap doubles, and a block too long halves.
+The halved size then stays the cap for 64 passes.
+At 2000 px, a block of 64 tiles takes about 1.7 ms.
+
+The tool sends jobs in batches of about 16 ms of work, then waits for the GPU.
+Between two of those jobs, the GPU runs the work of other apps.
+A frame of the screen then waits about 1.5 ms, and 2.5 ms in the worst 5%.
+
+Every 20 ms the tool times a probe: a job of one thread.
+On a free GPU the probe takes about 0.2 ms.
+A probe slower than 1 ms means another app ran on the GPU first.
+Then the tool sleeps after each batch, up to four times the batch's time.
+The sleep halves for each second in which the GPU stays free.
+A pass that met a busy GPU doesn't change the block size.
+
+The jobs of a half sweep share one seed, so they give the same maps as one big job.
+The tests check that.
+A paced view takes about 5 s, and a greedy view (`--greedy`) about 3.2 s.
+
+Each step puts the settings of all its jobs in one buffer.
+`Gpu.buffer` uploads big arrays in 8 MB chunks.
+The RTX 3090 here lets the CPU write to only 256 MB of its memory at once.
+Two runs that uploaded whole photos at once used up that space, and NVK killed one of them.
 
 ## The third step checks each depth map
 
