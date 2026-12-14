@@ -119,6 +119,10 @@ class Gpu:
         compute_pass.end()
         self.device.queue.submit([enc.finish()])
 
+    def wait(self) -> None:
+        """Block until the GPU has finished all submitted work."""
+        self.device.queue.on_submitted_work_done_sync()
+
     def _module(self, shaders: tuple[str, ...]) -> Any:
         if shaders not in self._modules:
             self._modules[shaders] = self.device.create_shader_module(code=load_shader(*shaders))

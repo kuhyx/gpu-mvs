@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from gpu_mvs.gpu import Gpu, groups_for
+from gpu_mvs.gpu import WORKGROUP, Gpu, groups_for
 from gpu_mvs.views import View
 
 SHADERS = ("common.wgsl", "patchmatch.wgsl")
@@ -25,6 +25,7 @@ class PatchOptions:
     iterations: int = 3
     samples: int = 3  # random-search candidates per sweep
     seed: int = 1
+    band_rows: int = 0  # rows per GPU job; 0 = whole image. Small bands keep the desktop smooth.
 
 
 @dataclass
@@ -99,24 +100,38 @@ def run_view(
     static = [("read", b) for b in buffers[:5]] + [
         ("rw", b) for b in (depth_buf, normal_buf, cost_buf)
     ]
-    groups = groups_for(ref.width, ref.height)
     step = 0
 
-    def params(parity: int) -> tuple[str, object]:
-        nonlocal step
-        step += 1
-        seed = (opts.seed * 1000003 + step * 7919) & 0xFFFFFFFF
+    def params(parity: int, seed: int, row0: int) -> tuple[str, object]:
         values = (
             ref.width, ref.height, len(nbs), opts.radius,
             ref.k[0, 0], ref.k[1, 1], ref.k[0, 2], ref.k[1, 2],
-            dmin, dmax, parity, opts.samples, seed, 0,
+            dmin, dmax, parity, opts.samples, seed, row0,
         )  # fmt: skip
         return ("read", gpu.params(PARAMS_FMT, *values))
 
-    gpu.dispatch(SHADERS, "init_state", [params(0), *static], groups)
+    # A job covers whole workgroup tiles, so a band must be a whole number of tile rows, or
+    # the rows past its end would run twice in one sweep.
+    tile = WORKGROUP[1]
+    band = -(-opts.band_rows // tile) * tile if opts.band_rows > 0 else ref.height
+
+    def run(entry: str, parity: int) -> None:
+        # Within one half sweep, pixels read only the other colour, so bands may run in any order.
+        # All bands of a sweep share one seed, so banding does not change the result.
+        nonlocal step
+        step += 1
+        seed = (opts.seed * 1000003 + step * 7919) & 0xFFFFFFFF
+        for row0 in range(0, ref.height, band):
+            rows = min(band, ref.height - row0)
+            bindings = [params(parity, seed, row0), *static]
+            gpu.dispatch(SHADERS, entry, bindings, groups_for(ref.width, rows))
+            if opts.band_rows > 0:
+                gpu.wait()
+
+    run("init_state", 0)
     for _ in range(opts.iterations):
         for parity in (0, 1):
-            gpu.dispatch(SHADERS, "sweep", [params(parity), *static], groups)
+            run("sweep", parity)
 
     shape = (ref.height, ref.width)
     return DepthMaps(

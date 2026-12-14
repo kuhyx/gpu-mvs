@@ -95,3 +95,23 @@ def test_run_view_checks_the_neighbour_count(gpu, dataset):
             (1.0, 2.0),
             seeds,
         )
+
+
+def test_row_bands_give_the_same_maps_as_one_job(gpu, dataset):
+    views = make_views(dataset.model)
+    ref, nb_views = views[0], [views[1], views[2]]
+    gray = {v.index: to_gray(dataset.rgb[v.image_id]) for v in views[:3]}
+    args = (
+        gpu,
+        ref,
+        nb_views,
+        gray[ref.index],
+        [gray[v.index] for v in nb_views],
+        depth_range_for(ref, nb_views, dataset.model),
+        seed_map(ref, dataset.model),
+    )
+    whole = run_view(*args, PatchOptions(iterations=2, samples=2))
+    banded = run_view(*args, PatchOptions(iterations=2, samples=2, band_rows=37))
+    assert np.array_equal(whole.depth, banded.depth)
+    assert np.array_equal(whole.normal, banded.normal)
+    assert np.array_equal(whole.cost, banded.cost)

@@ -44,6 +44,9 @@ def test_dense_options_and_quiet(monkeypatch, tmp_path, capsys):
     captured = capsys.readouterr()
     assert captured.err == "" and "7 points from 2 views" in captured.out
     assert seen["opts"].max_size == 2000 and seen["opts"].adapter == "llvmpipe"
+    assert seen["opts"].patch.band_rows == cli.BAND_ROWS
+    assert cli.main([*base, "--quiet", "--band-rows", "0"]) == 0
+    assert seen["opts"].patch.band_rows == 0
 
 
 def test_a_command_is_required(capsys):

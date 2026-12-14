@@ -63,6 +63,12 @@ Then it tries random small steps from its best plane.
 Each new step takes half the size of the last.
 The default run does eight rounds.
 
+The tool splits each half sweep into bands of `64` rows.
+It sends the next band only once the GPU ends the last one.
+A long GPU job holds the GPU, and the screen must wait for it.
+So short jobs keep the desktop smooth while the tool runs.
+The bands of a sweep share one seed, so they give the same maps.
+
 `pipeline.py` drops each depth with a cost past `--cost-max`.
 It saves the depth and the normal maps in `stage1/`.
 

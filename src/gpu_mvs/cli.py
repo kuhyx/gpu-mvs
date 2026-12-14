@@ -14,6 +14,8 @@ from gpu_mvs.patchmatch import PatchOptions
 from gpu_mvs.pipeline import DenseOptions, run_dense
 from gpu_mvs.synthetic import make_dataset, write_dataset
 
+BAND_ROWS = 64  # rows per GPU job: short jobs let the desktop draw between them
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gpu-mvs", description=__doc__.splitlines()[0])
@@ -39,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     dense.add_argument("--neighbours", type=int, default=5)
     dense.add_argument("--iterations", type=int, default=8, help="PatchMatch iterations")
     dense.add_argument("--samples", type=int, default=5, help="random-search samples per sweep")
+    dense.add_argument(
+        "--band-rows",
+        type=int,
+        default=BAND_ROWS,
+        help="image rows per GPU job; small bands keep the desktop smooth, 0 = whole image",
+    )
     dense.add_argument("--cost-max", type=float, default=0.5)
     dense.add_argument("--voxel-scale", type=float, default=2.0)
     dense.add_argument("--min-views", type=int, default=2)
@@ -56,7 +64,9 @@ def dense_options(args: argparse.Namespace) -> DenseOptions:
         max_size=args.max_size or None,
         neighbours=args.neighbours,
         cost_max=args.cost_max,
-        patch=PatchOptions(iterations=args.iterations, samples=args.samples),
+        patch=PatchOptions(
+            iterations=args.iterations, samples=args.samples, band_rows=args.band_rows
+        ),
         consistency=ConsistencyOptions(),
         fusion=FusionOptions(voxel_scale=args.voxel_scale, min_views=args.min_views),
         adapter=args.adapter,
