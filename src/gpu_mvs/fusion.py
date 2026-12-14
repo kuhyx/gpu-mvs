@@ -7,6 +7,7 @@ it. Memory is bounded by the per-view voxels (a few per pixel footprint), not by
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -74,6 +75,30 @@ def voxel_sums(
     return keys[starts], sums, counts
 
 
+MERGE_PARTS = 4  # key ranges merged side by side (threads)
+
+
+def _merge_part(chunks: list[tuple]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Merge (view, keys, sums, counts) rows, ordered by view: (rows per voxel, sums, counts,
+    view of each row sorted by voxel then view)."""
+    keys = np.concatenate([np.zeros(0, np.int64), *(c[1] for c in chunks)])
+    views = np.concatenate(
+        [np.zeros(0, np.int64)] + [np.full(len(c[1]), c[0], np.int64) for c in chunks]
+    )
+    if len(keys) == 0:
+        return np.zeros(0, np.int64), np.zeros((0, 9)), np.zeros(0, np.int64), views
+    order = np.argsort(keys, kind="stable")  # by voxel, then by view
+    starts = _run_starts(keys[order])
+    sums = np.concatenate([c[2] for c in chunks])[order]
+    counts = np.concatenate([c[3] for c in chunks]).astype(np.int64)[order]
+    return (
+        np.diff(np.append(starts, len(keys))),
+        np.add.reduceat(sums, starts, axis=0, dtype=np.float64),
+        np.add.reduceat(counts, starts),
+        views[order],
+    )
+
+
 class VoxelAccumulator:
     """Per-view voxel sums, merged into one grid when the result is asked for.
 
@@ -98,25 +123,37 @@ class VoxelAccumulator:
         self._merged = None
 
     def _merge(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """(voxel start rows (N+1,), sums (N, 9), point counts (N,), view of each row)."""
+        """(voxel start rows (N+1,), sums (N, 9), point counts (N,), view of each row).
+
+        The keys are cut into `MERGE_PARTS` ranges, each merged on its own thread; every view's
+        keys are sorted, so a range is one slice of each view. Ranges in order keep keys sorted.
+        """
         if self._merged is None:
             chunks = sorted(self._chunks, key=lambda c: c[0])  # stable: equal views keep order
-            keys = np.concatenate([np.zeros(0, np.int64), *(c[1] for c in chunks)])
-            views = np.concatenate(
-                [np.zeros(0, np.int64)] + [np.full(len(c[1]), c[0], np.int64) for c in chunks]
+            sample = np.concatenate([np.zeros(0, np.int64), *(c[1][::64] for c in chunks)])
+            cuts = np.zeros(0, np.int64)
+            if len(sample):
+                inner = np.linspace(0, 1, MERGE_PARTS + 1)[1:-1]
+                cuts = np.unique(np.quantile(sample, inner, method="lower"))
+            slices = [
+                np.concatenate([[0], np.searchsorted(c[1], cuts), [len(c[1])]]) for c in chunks
+            ]
+            parts = [
+                [
+                    (c[0], *(a[s[p] : s[p + 1]] for a in c[1:]))
+                    for c, s in zip(chunks, slices, strict=True)
+                ]
+                for p in range(len(cuts) + 1)
+            ]
+            with ThreadPoolExecutor(MERGE_PARTS) as pool:
+                merged = list(pool.map(_merge_part, parts))
+            seen = np.concatenate([m[0] for m in merged])
+            self._merged = (
+                np.concatenate([[0], np.cumsum(seen)]),
+                np.concatenate([m[1] for m in merged]),
+                np.concatenate([m[2] for m in merged]),
+                np.concatenate([m[3] for m in merged]),
             )
-            order = np.argsort(keys, kind="stable")  # by voxel, then by view
-            keys = keys[order]
-            starts = _run_starts(keys)
-            bounds = np.append(starts, len(keys))
-            if len(keys):
-                sums = np.concatenate([c[2] for c in chunks])[order]
-                counts = np.concatenate([c[3] for c in chunks]).astype(np.int64)[order]
-                sums = np.add.reduceat(sums, starts, axis=0, dtype=np.float64)
-                counts = np.add.reduceat(counts, starts)
-            else:
-                sums, counts = np.zeros((0, 9)), np.zeros(0, np.int64)
-            self._merged = (bounds, sums, counts, views[order])
         return self._merged
 
     def result(self, min_views: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

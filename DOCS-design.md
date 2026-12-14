@@ -131,6 +131,7 @@ The tool writes the kept depths to `depth/`.
 Each view first sums its points per voxel, with one sort.
 Four threads load and sum the views side by side.
 Then one sort puts all the views' voxels in order, and one pass sums each voxel.
+Four threads share that merge, each one range of voxel keys.
 The number of views that saw a voxel is its number of rows.
 Merging the grid again for each view, or in batches, took over a minute on the bathroom.
 The size of one pixel at the mid depth sets the voxel size.
