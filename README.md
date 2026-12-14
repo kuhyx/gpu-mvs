@@ -50,6 +50,13 @@ These flags count the most:
 - `--adapter NAME` or `GPU_MVS_ADAPTER` picks the GPU.
 - `uv run gpu-mvs dense --help` lists all the flags.
 
+OpenMVS can mesh the cloud with the cameras of its own `scene.mvs` file.
+Each point lists the views that saw it, and `ReconstructMesh` reads those lists.
+
+```sh
+ReconstructMesh -i scene.mvs -p OUT_DIR/fused.ply -o mesh.ply
+```
+
 The `uv run gpu-mvs synth DIR` call writes a fake room with known depth.
 The tests use that room.
 
@@ -75,7 +82,12 @@ The tests use that room.
 | Scene | Input | Step | Time | Result |
 | --- | --- | --- | --- | --- |
 | Synthetic room (`gpu-mvs synth`) | 6 views, 320x240 | whole `dense` run, RTX 3090 (NVK) | about 1.5 s | all fused points within 2 cm of the true walls (median 0.16 cm) |
-| Bathroom photos | 168 views, 12 MP | `dense` vs OpenMVS `DensifyPointCloud` (CPU) | not measured yet | not measured yet |
+| Bathroom photos | 168 views, 12 MP, at 2000x1499 | `dense`, RTX 3090 (NVK), `--band-rows 64` | 10 min 37 s | 3.59 M points from all 168 views |
+| Bathroom photos | same input | OpenMVS `DensifyPointCloud --max-resolution 2000`, Ryzen 9 7900X3D, 24 threads | 30 min 45 s, then a crash | no cloud (segfault in the last step) |
+| Bathroom cloud | 3.59 M points | OpenMVS `ReconstructMesh` on 2 CPU cores | 11 min 34 s | mesh of 1.05 M vertices, 2.10 M faces |
+
+The PC ran a second OpenMVS job and a film at the same time.
+That load may slow the GPU run a bit.
 
 ## Some scenes still beat the tool
 
