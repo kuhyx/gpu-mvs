@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import TypeVar
 
 import numpy as np
 
@@ -38,7 +39,9 @@ from gpu_mvs.ply import write_ply
 from gpu_mvs.views import View, make_views, observed_points
 
 Log = Callable[[str], None]
-FUSION_THREADS = 4  # views loaded and summed at once; more would crowd the desktop's CPU
+T = TypeVar("T")
+R = TypeVar("R")
+CPU_THREADS = 4  # photos decoded, or views fused, at once; more would crowd the desktop's CPU
 
 
 def _silent(_message: str) -> None:
@@ -69,6 +72,35 @@ def _stage1_paths(folder: Path, index: int) -> tuple[Path, Path]:
     return folder / f"{index:06d}_depth.npy", folder / f"{index:06d}_normal.npy"
 
 
+def _one_ahead(pool: Executor, items: Sequence[T], fn: Callable[[T], R]) -> Iterator[tuple[T, R]]:
+    """Yield (item, fn(item)); fn of the next item runs on `pool` while the caller uses this one.
+
+    The GPU then works while the CPU reads the next view's files, instead of waiting for them.
+    """
+    ahead = [pool.submit(fn, item) for item in items[:1]]
+    for i, item in enumerate(items):
+        result = ahead.pop().result()
+        ahead += [pool.submit(fn, after) for after in items[i + 1 : i + 2]]
+        yield item, result
+
+
+class _Saver:
+    """Writes .npy files on a pool thread, at most one view behind the GPU (bounded memory)."""
+
+    def __init__(self, pool: Executor) -> None:
+        self.pool = pool
+        self.last: Future | None = None
+
+    def save(self, files: Sequence[tuple[Path, np.ndarray]]) -> None:
+        self.flush()
+        self.last = self.pool.submit(lambda: [np.save(path, array) for path, array in files])
+
+    def flush(self) -> None:
+        if self.last is not None:
+            self.last.result()
+            self.last = None
+
+
 def _stage1(
     gpu: Gpu,
     views: Sequence[View],
@@ -82,31 +114,31 @@ def _stage1(
     """PatchMatch for every view with neighbours and sparse points. Returns the views done."""
     folder.mkdir(parents=True, exist_ok=True)
     done: list[int] = []
-    for view in views:
+
+    def inputs(view: View) -> tuple | str:
+        """run_view's arguments after the GPU, or why the view is skipped."""
         if not nbs[view.index]:
-            log(f"view {view.index} ({view.name}): no neighbours, skipped")
-            continue
+            return "no neighbours"
         nb_views = [views[j] for j in nbs[view.index]]
         drange = depth_range_for(view, nb_views, model)
         if drange is None:
-            log(f"view {view.index} ({view.name}): no sparse points, skipped")
-            continue
-        res = run_view(
-            gpu,
-            view,
-            nb_views,
-            gray_of(view.index),
-            [gray_of(v.index) for v in nb_views],
-            drange,
-            seed_map(view, model),
-            opts.patch,
-        )
-        depth = np.where(res.cost <= opts.cost_max, res.depth, 0.0).astype(np.float32)
-        depth_path, normal_path = _stage1_paths(folder, view.index)
-        np.save(depth_path, depth)
-        np.save(normal_path, res.normal)
-        done.append(view.index)
-        log(f"stage 1 view {view.index} ({view.name}): {np.mean(depth > 0):.0%} kept")
+            return "no sparse points"
+        grays = [gray_of(v.index) for v in nb_views]
+        return view, nb_views, gray_of(view.index), grays, drange, seed_map(view, model)
+
+    with ThreadPoolExecutor(2) as pool:
+        saver = _Saver(pool)
+        for view, args in _one_ahead(pool, views, inputs):
+            if isinstance(args, str):
+                log(f"view {view.index} ({view.name}): {args}, skipped")
+                continue
+            res = run_view(gpu, *args, opts.patch)
+            depth = np.where(res.cost <= opts.cost_max, res.depth, 0.0).astype(np.float32)
+            depth_path, normal_path = _stage1_paths(folder, view.index)
+            saver.save([(depth_path, depth), (normal_path, res.normal)])
+            done.append(view.index)
+            log(f"stage 1 view {view.index} ({view.name}): {np.mean(depth > 0):.0%} kept")
+        saver.flush()
     return done
 
 
@@ -128,16 +160,22 @@ def _stage2(
     def depth_of(index: int) -> np.ndarray:
         return np.load(_stage1_paths(stage1, index)[0])
 
-    for index in done:
-        view = views[index]
-        pairs = [(views[j], depth_of(j)) for j in nbs[index] if j in done_set]
-        ref_depth = depth_of(index)
-        if pairs:
-            consistent = fuse_depths(gpu, view, ref_depth, pairs, opts.consistency)
-        else:
-            consistent = np.zeros_like(ref_depth)
-        np.save(folder / f"{index:06d}.npy", consistent)
-        log(f"stage 2 view {index}: {np.mean(consistent > 0):.0%} consistent, {len(pairs)} pairs")
+    def inputs(index: int) -> tuple:
+        return depth_of(index), [(views[j], depth_of(j)) for j in nbs[index] if j in done_set]
+
+    with ThreadPoolExecutor(2) as pool:
+        saver = _Saver(pool)
+        for index, (ref_depth, pairs) in _one_ahead(pool, list(done), inputs):
+            if pairs:
+                consistent = fuse_depths(gpu, views[index], ref_depth, pairs, opts.consistency)
+            else:
+                consistent = np.zeros_like(ref_depth)
+            saver.save([(folder / f"{index:06d}.npy", consistent)])
+            log(
+                f"stage 2 view {index}: {np.mean(consistent > 0):.0%} consistent, "
+                f"{len(pairs)} pairs"
+            )
+        saver.flush()
 
 
 def _fuse(
@@ -163,7 +201,7 @@ def _fuse(
         return voxel_sums(*view_points(views[index], depth, normal, rgb), voxel)
 
     # Loading and summing a view is numpy work that releases the GIL: a few threads share it.
-    with ThreadPoolExecutor(FUSION_THREADS) as pool:
+    with ThreadPoolExecutor(CPU_THREADS) as pool:
         for index, sums in zip(done, pool.map(sums_of, done), strict=True):
             acc.add_sums(index, *sums)
     xyz, normals, colour = acc.result(opts.fusion.min_views)
@@ -186,7 +224,9 @@ def run_dense(
     views = make_views(model, opts.max_size)
     if not views:
         raise ValueError(f"no registered images in {sparse_dir}")
-    cache_paths = {v.index: cache_image(v, Path(image_dir), out / "cache") for v in views}
+    with ThreadPoolExecutor(CPU_THREADS) as pool:  # decoding releases the GIL
+        paths = pool.map(lambda v: cache_image(v, Path(image_dir), out / "cache"), views)
+        cache_paths = {v.index: path for v, path in zip(views, paths, strict=True)}
     nbs = select_neighbours(views, model, Selection(count=opts.neighbours))
     log(f"{len(views)} views at working size {views[0].width}x{views[0].height}")
 

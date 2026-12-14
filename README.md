@@ -85,12 +85,13 @@ The tests use that room.
 | Scene | Input | Step | Time | Result |
 | --- | --- | --- | --- | --- |
 | Synthetic room (`gpu-mvs synth`) | 6 views, 320x240 | whole `dense` run, RTX 3090 (NVK) | about 1.5 s | all fused points within 2 cm of the true walls (median 0.16 cm) |
-| Bathroom photos | 168 views, 12 MP, at 2000x1499 | `dense`, RTX 3090 (NVK), `--band-rows 64` | 10 min 37 s | 3.59 M points from all 168 views |
+| Bathroom photos | 168 views, 12 MP, at 2000x1499 | `dense` with its defaults, RTX 3090 (NVK) | 2 min 55 s | 3.59 M points from all 168 views |
+| Bathroom photos | same input | `dense`, old defaults (8 rounds, full patches, one-by-one fusion) | 16 min 32 s | 3.59 M points from all 168 views |
 | Bathroom photos | same input | OpenMVS `DensifyPointCloud --max-resolution 2000`, Ryzen 9 7900X3D, 24 threads | 30 min 45 s, then a crash | no cloud (segfault in the last step) |
 | Bathroom cloud | 3.59 M points | OpenMVS `ReconstructMesh` on 2 CPU cores | 11 min 34 s | mesh of 1.05 M vertices, 2.10 M faces |
 
-The PC ran a second OpenMVS job and a film at the same time.
-That load may slow the GPU run a bit.
+The PC ran other jobs at the same time: OpenMVS, a second `gpu-mvs` run, and a film.
+That load slows the GPU runs: alone, a view takes about 0.45 s of the 0.74 s it took here.
 
 ## Some scenes still beat the tool
 

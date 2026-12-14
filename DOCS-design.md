@@ -72,6 +72,9 @@ The maps stay the same to the bit.
 
 `pipeline.py` drops each depth with a cost past `--cost-max`.
 It saves the depth and the normal maps in `stage1/`.
+While the GPU works on a view, a thread reads the photos of the next view and saves the last maps.
+The GPU waited for that CPU work before: about 0.3 s per view.
+Four threads decode the photos at the start.
 
 ## Short GPU jobs keep the desktop smooth
 
