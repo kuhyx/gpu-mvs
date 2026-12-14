@@ -83,7 +83,8 @@ One whole half sweep of a 2000 px photo takes about 190 ms on the RTX 3090.
 So the screen would wait that long, and drop to about six frames a second.
 
 `pace.py` splits each GPU step into blocks of 16 by 16 pixel tiles.
-Each job runs one block, and a job may take at most `--job-ms` (2 ms).
+With `--paced`, each job runs one block, and a job may take at most `--job-ms` (2 ms).
+By default each step is one job: the run is about 1.3 times as fast, and the screen may stutter.
 A job never takes less than about 1 ms, even for one tile.
 And up to about 100 tiles take no more time than one, since the GPU runs them side by side.
 So the tool can't guess the time of a bigger job; it tries it.

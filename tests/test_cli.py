@@ -44,11 +44,11 @@ def test_dense_options_and_quiet(monkeypatch, tmp_path, capsys):
     captured = capsys.readouterr()
     assert captured.err == "" and "7 points from 2 views" in captured.out
     assert seen["opts"].max_size == 2000 and seen["opts"].adapter == "llvmpipe"
+    assert seen["opts"].job_ms is None  # whole-image GPU jobs by default
+    assert cli.main([*base, "--quiet", "--paced"]) == 0
     assert seen["opts"].job_ms == cli.JOB_MS
     assert cli.main([*base, "--quiet", "--job-ms", "4"]) == 0
     assert seen["opts"].job_ms == 4.0
-    assert cli.main([*base, "--quiet", "--greedy"]) == 0
-    assert seen["opts"].job_ms is None
 
 
 def test_a_command_is_required(capsys):

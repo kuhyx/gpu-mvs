@@ -59,7 +59,7 @@ class DenseOptions:
     consistency: ConsistencyOptions = field(default_factory=ConsistencyOptions)
     fusion: FusionOptions = field(default_factory=FusionOptions)
     adapter: str | None = None  # substring of the Vulkan adapter name
-    job_ms: float | None = 2.0  # GPU job length on a free GPU, and yield to others (None: greedy)
+    job_ms: float | None = None  # paced: GPU job length, yielding to others (None: whole image)
 
 
 def depth_range_for(ref: View, nbs: Sequence[View], model: Model) -> tuple[float, float] | None:

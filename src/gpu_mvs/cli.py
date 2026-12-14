@@ -14,7 +14,7 @@ from gpu_mvs.patchmatch import PatchOptions
 from gpu_mvs.pipeline import DenseOptions, run_dense
 from gpu_mvs.synthetic import make_dataset, write_dataset
 
-JOB_MS = 2.0  # GPU job length on a free GPU: the desktop draws between jobs
+JOB_MS = 2.0  # --paced GPU job length on a free GPU: the desktop draws between jobs
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -45,15 +45,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--stride", type=int, default=2, help="match every n-th pixel of each 7x7 window"
     )
     dense.add_argument(
-        "--job-ms",
-        type=float,
-        default=JOB_MS,
-        help="GPU job length in ms; jobs shrink and pause while other programs use the GPU",
+        "--paced",
+        action="store_true",
+        help=f"short GPU jobs ({JOB_MS:g} ms) that yield to other programs: the desktop stays "
+        "smooth, the run takes about 1.3x as long (default: whole-image jobs, same result)",
     )
     dense.add_argument(
-        "--greedy",
-        action="store_true",
-        help="whole-image GPU jobs that never yield: fastest, but the desktop stutters",
+        "--job-ms", type=float, default=None, help="paced GPU job length in ms (implies --paced)"
     )
     dense.add_argument("--cost-max", type=float, default=0.5)
     dense.add_argument("--voxel-scale", type=float, default=2.0)
@@ -76,7 +74,7 @@ def dense_options(args: argparse.Namespace) -> DenseOptions:
         consistency=ConsistencyOptions(),
         fusion=FusionOptions(voxel_scale=args.voxel_scale, min_views=args.min_views),
         adapter=args.adapter,
-        job_ms=None if args.greedy else args.job_ms,
+        job_ms=args.job_ms if args.job_ms is not None else (JOB_MS if args.paced else None),
     )
 
 
