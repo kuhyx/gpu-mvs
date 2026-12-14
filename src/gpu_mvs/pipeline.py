@@ -146,9 +146,9 @@ def _fuse(
         depth = np.load(depth_dir / f"{index:06d}.npy")
         normal = np.load(_stage1_paths(stage1, index)[1])
         rgb = load_rgb(out / "cache" / f"{views[index].image_id:06d}.npy")
-        acc.add(*view_points(views[index], depth, normal, rgb))
+        acc.add(*view_points(views[index], depth, normal, rgb), view=index)
     xyz, normals, colour = acc.result(opts.fusion.min_views)
-    write_ply(out / "fused.ply", xyz, normals, colour)
+    write_ply(out / "fused.ply", xyz, normals, colour, acc.visibility(opts.fusion.min_views))
     return {"voxel": voxel, "points": len(xyz), "fused_views": len(done)}
 
 

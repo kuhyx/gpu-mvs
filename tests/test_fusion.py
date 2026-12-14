@@ -64,3 +64,16 @@ def test_view_points_lie_on_the_room(dataset):
     assert np.allclose(np.linalg.norm(normals, axis=1), 1.0)
     dist = np.min(np.stack([np.abs((world - r.origin) @ r.normal) for r in dataset.room.rects]), 0)
     assert np.all(dist < 1e-3)
+
+
+def test_visibility_lists_the_views_of_each_kept_voxel():
+    acc = VoxelAccumulator(0.1)
+    assert [a.tolist() for a in acc.visibility(1)] == [[0], []]
+    up, colour = np.array([[0, 0, 1.0]]), np.array([[1.0, 1, 1]])
+    acc.add(np.array([[5.0, 5, 5]]), up, colour, view=4)  # a voxel only view 4 sees
+    acc.add(np.array([[0.01, 0.01, 0.01]]), up, colour, view=7)
+    acc.add(np.array([[0.02, 0.02, 0.02]]), up, colour, view=2)
+    offsets, views = acc.visibility(min_views=2)
+    assert offsets.tolist() == [0, 2] and views.tolist() == [2, 7]
+    offsets, views = acc.visibility(min_views=1)
+    assert offsets.tolist() == [0, 2, 3] and views.tolist() == [2, 7, 4]

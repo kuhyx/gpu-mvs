@@ -56,13 +56,15 @@ class VoxelAccumulator:
         self.sums = np.zeros((0, 9))  # x y z, nx ny nz, r g b
         self.points = np.zeros(0, np.int64)
         self.views = np.zeros(0, np.int64)
+        self._seen: list[tuple[np.ndarray, np.ndarray]] = []  # (voxel keys, view index) per add
 
-    def add(self, xyz: np.ndarray, normals: np.ndarray, colour: np.ndarray) -> None:
-        """Add one view's points (already in the world frame)."""
+    def add(self, xyz: np.ndarray, normals: np.ndarray, colour: np.ndarray, view: int = 0) -> None:
+        """Add the points of view number `view` (already in the world frame)."""
         if len(xyz) == 0:
             return
         keys = pack_voxels(xyz, self.voxel)
         uniq, inverse = np.unique(keys, return_inverse=True)
+        self._seen.append((uniq, np.full(len(uniq), view, np.int64)))
         feats = np.hstack([xyz, normals, colour])
         sums = np.stack(
             [np.bincount(inverse, weights=feats[:, c], minlength=len(uniq)) for c in range(9)],
@@ -92,7 +94,23 @@ class VoxelAccumulator:
 
     def result(self, min_views: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Mean position, unit normal and colour of every voxel seen by >= min_views views."""
+        return self._fused(self.views >= min_views)
+
+    def visibility(self, min_views: int) -> tuple[np.ndarray, np.ndarray]:
+        """Views of each kept voxel (same order as result): (start offsets (N+1,), view indices)."""
         keep = self.views >= min_views
+        if not self._seen:
+            return np.zeros(1, np.int64), np.zeros(0, np.int64)
+        keys = np.concatenate([k for k, _ in self._seen])
+        views = np.concatenate([v for _, v in self._seen])
+        order = np.lexsort((views, keys))  # by voxel, then by view
+        keys, views = keys[order], views[order]
+        voxel_of = np.searchsorted(self.keys, keys)  # every key is in self.keys
+        mine = keep[voxel_of]
+        counts = self.views[keep]
+        return np.concatenate([[0], np.cumsum(counts)]), views[mine]
+
+    def _fused(self, keep: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         sums = self.sums[keep]
         count = self.points[keep][:, None].astype(np.float64)
         xyz = sums[:, 0:3] / count

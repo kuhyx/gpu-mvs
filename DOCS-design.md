@@ -90,7 +90,10 @@ Each voxel spans two such pixels.
 Each voxel sums the points, the normals, and the colours that fall in it.
 It keeps the mean of each one.
 The tool drops each voxel with points from less than two views.
+Each voxel also keeps the list of views that saw it.
 `ply.py` then writes the cloud to `fused.ply`.
+Each point holds that list as `view_indices`, the field that OpenMVS reads.
+OpenMVS `ReconstructMesh` needs those lists, or it fails.
 
 ## The tests use a fake room
 
