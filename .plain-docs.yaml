@@ -1,0 +1,90 @@
+# Words the docs need to talk about 3D scans on the GPU.
+lang: en
+terms:
+  photo:
+    forms: [photo, photos]
+    means: The phone took each photo of the room.
+  camera:
+    forms: [camera, cameras]
+    means: Each camera marks the lens and the spot of one photo.
+  sparse:
+    means: The sparse step finds where each camera stood and a few points.
+  dense:
+    means: The dense step finds the depth of each pixel in each photo.
+  normal:
+    forms: [normal, normals]
+    means: A normal holds the way that a bit of wall points.
+  mesh:
+    means: A mesh joins the points into a skin of small flat parts.
+  voxel:
+    forms: [voxel, voxels]
+    means: Each voxel holds one small cube of a 3D grid.
+  driver:
+    forms: [driver, drivers]
+    means: A driver lets the code talk to the GPU.
+  adapter:
+    forms: [adapter, adapters]
+    means: The driver shows each GPU to the code as one adapter.
+  texture:
+    means: Texture gives the fine grain of a wall that the match can lock on.
+  neighbour:
+    forms: [neighbour, neighbours]
+    means: A neighbour of a photo sees much of the same scene.
+  undistort:
+    forms: [undistort, undistorted]
+    means: To undistort a photo is to take out the bend of the lens.
+  random:
+    means: Chance picks a random guess, and no rule shapes it.
+  angle:
+    means: An angle tells how far two lines of sight turn from each other.
+  colour:
+    forms: [colour, colours]
+    means: A point takes its colour from the photo at that spot.
+  model:
+    means: COLMAP writes a model as a set of files for a scene.
+  benchmark:
+    means: A benchmark checks the time of two tools on the same work.
+  tile:
+    forms: [tile, tiles]
+    means: A tile forms one flat square on a bath wall.
+  pose:
+    forms: [pose, poses]
+    means: A pose says where a camera stood and which way it looked.
+  buffer:
+    forms: [buffer, buffers]
+    means: A buffer holds data in the GPU.
+  patch:
+    forms: [patch, patches]
+    means: A patch holds a small square of pixels.
+  degree:
+    forms: [degree, degrees]
+    means: A full turn has three hundred and sixty degrees.
+  license:
+    means: The license says how you may use the code.
+names:
+  GPU: A GPU runs math on lots of cores at once.
+  CPU: The CPU runs the main code of a PC.
+  3D: A 3D scan holds the depth, the width, and the height.
+  Vulkan: Vulkan lets code run math on the GPU.
+  CUDA: CUDA runs math on the GPU, but it is not free code.
+  Mesa: Mesa makes free drivers for Linux.
+  NVK: Mesa makes the free NVK driver for NVIDIA cards.
+  NVIDIA: NVIDIA makes the GPU in this PC.
+  RADV: Mesa makes the free RADV driver for AMD cards.
+  ANV: Mesa makes the free ANV driver for Intel cards.
+  llvmpipe: The llvmpipe driver runs Vulkan code on the CPU.
+  AMD: AMD makes chips and cards.
+  Intel: Intel makes chips.
+  RTX: NVIDIA sells its RTX line of cards.
+  COLMAP: COLMAP finds the camera poses and the sparse points.
+  OpenMVS: OpenMVS turns photos and poses into a mesh on the CPU.
+  Open3D: Open3D reads and writes 3D point clouds and meshes.
+  MeshLab: MeshLab shows and edits 3D meshes.
+  PatchMatch: PatchMatch finds the depth of each pixel, and it spreads good picks.
+  NCC: NCC scores the match of two small squares from two photos.
+  PLY: A PLY file holds a cloud of 3D points.
+  PINHOLE: A PINHOLE camera has no lens bend.
+  uv: The uv tool sets up Python and the code that this tool needs.
+  MIT: The MIT license lets you use the code for free.
+  WGSL: The GPU runs WGSL code.
+  wgpu: The wgpu tool lets Python talk to Vulkan.
