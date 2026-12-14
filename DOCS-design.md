@@ -63,7 +63,7 @@ Then it tries random small steps from its best plane.
 Each new step takes half the size of the last.
 The default run does eight rounds.
 
-The tool splits each half sweep into bands of `64` rows.
+The tool splits each half sweep into bands of `16` rows.
 It sends the next band only once the GPU ends the last one.
 A long GPU job holds the GPU, and the screen must wait for it.
 So short jobs keep the desktop smooth while the tool runs.

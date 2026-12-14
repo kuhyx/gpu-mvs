@@ -44,7 +44,7 @@ These flags count the most:
 - `--iterations 8` sets the rounds of PatchMatch.
 - `--cost-max 0.5` drops weak points, and a low cap keeps few but sure points.
 - `--min-views 2` sets the count of photos that must back each depth.
-- `--band-rows 64` sets the rows of each GPU job.
+- `--band-rows 16` sets the rows of each GPU job.
   Short jobs let the screen draw while the tool runs.
   `--band-rows 0` sends the whole photo as one job.
 - `--adapter NAME` or `GPU_MVS_ADAPTER` picks the GPU.

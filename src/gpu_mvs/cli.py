@@ -14,7 +14,7 @@ from gpu_mvs.patchmatch import PatchOptions
 from gpu_mvs.pipeline import DenseOptions, run_dense
 from gpu_mvs.synthetic import make_dataset, write_dataset
 
-BAND_ROWS = 64  # rows per GPU job: short jobs let the desktop draw between them
+BAND_ROWS = 16  # rows per GPU job (one tile row, ~2 ms at 2000 px): the desktop draws between jobs
 
 
 def build_parser() -> argparse.ArgumentParser:
