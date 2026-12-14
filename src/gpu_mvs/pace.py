@@ -7,8 +7,11 @@ each round trip, so the jobs go out in batches of about one 60 Hz frame (16 ms) 
 still runs other programs' work between two of our jobs.
 
 To notice another program on the GPU, the pacer times a probe (a one-thread job) every
-`probe_every` seconds, sent when our own work is done. On a free GPU it takes about 0.2 ms; when
-it takes over `busy_probe`, another program's work ran first. The pacer then sleeps after each
+`probe_every` seconds, sent when our own work is done. On a free GPU it takes about 0.2 ms. A
+video player or the compositor makes it wait behind their short jobs, often over 1 ms; those
+programs stay smooth anyway, since our jobs are short. A program that holds the GPU longer than
+one of our jobs (a game, a render) makes the probe take over `busy_margin` more than the fastest
+probe seen; then the GPU counts as busy. The pacer then sleeps after each
 batch, up to `max_backoff` times the batch's own time, so it then uses at most
 1 / (1 + max_backoff) of the GPU's time. The sleep halves for each `half_life` seconds in which
 the probes find the GPU free.
@@ -49,7 +52,7 @@ class Pacer:
     target: float = 0.002  # seconds per job
     batch: float = 0.016  # seconds of jobs sent before each wait (one frame at 60 Hz)
     probe_every: float = 0.02
-    busy_probe: float = 0.001  # a probe slower than this = another program used the GPU
+    busy_margin: float = 0.002  # a probe this much slower than the fastest = GPU busy
     max_backoff: float = 4.0
     half_life: float = 1.0
     probe: Callable[[], None] = lambda: None  # runs the probe job and waits for it (Gpu sets it)
@@ -64,6 +67,7 @@ class Pacer:
     _ceiling: dict[str, tuple[int, int]] = field(default_factory=dict)  # tiles, passes left
     _busy_at_begin: int = 0
     _last_probe: float | None = None
+    _fastest: float = float("inf")  # fastest probe so far: the round trip on a free GPU
     _mark: float | None = None
 
     def tiles(self, kind: str) -> int:
@@ -127,7 +131,8 @@ class Pacer:
         self._last_probe = self.clock()
         took = self._last_probe - now
         self.probes += 1
-        if took > self.busy_probe:
+        self._fastest = min(self._fastest, took)
+        if took > self._fastest + self.busy_margin:
             self.busy_probes += 1
             self.backoff = min(self.max_backoff, max(FIRST_BACKOFF, self.backoff * 2.0))
             return

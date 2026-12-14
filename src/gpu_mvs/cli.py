@@ -39,8 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
     dense.add_argument("out", type=Path, help="output folder")
     dense.add_argument("--max-size", type=int, default=2000, help="longest side; 0 keeps full size")
     dense.add_argument("--neighbours", type=int, default=5)
-    dense.add_argument("--iterations", type=int, default=8, help="PatchMatch iterations")
-    dense.add_argument("--samples", type=int, default=5, help="random-search samples per sweep")
+    dense.add_argument("--iterations", type=int, default=3, help="PatchMatch iterations")
+    dense.add_argument("--samples", type=int, default=2, help="random-search samples per sweep")
+    dense.add_argument(
+        "--stride", type=int, default=2, help="match every n-th pixel of each 7x7 window"
+    )
     dense.add_argument(
         "--job-ms",
         type=float,
@@ -69,7 +72,7 @@ def dense_options(args: argparse.Namespace) -> DenseOptions:
         max_size=args.max_size or None,
         neighbours=args.neighbours,
         cost_max=args.cost_max,
-        patch=PatchOptions(iterations=args.iterations, samples=args.samples),
+        patch=PatchOptions(iterations=args.iterations, samples=args.samples, stride=args.stride),
         consistency=ConsistencyOptions(),
         fusion=FusionOptions(voxel_scale=args.voxel_scale, min_views=args.min_views),
         adapter=args.adapter,

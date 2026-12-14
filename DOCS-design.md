@@ -62,7 +62,13 @@ So no two threads write the same spot.
 Each pixel tries the planes of its four next pixels.
 Then it tries random small steps from its best plane.
 Each new step takes half the size of the last.
-The default run does eight rounds.
+The default run does three rounds, with two random steps per pixel.
+It reads every other pixel of each `7x7` patch, so 16 of its 49 pixels (`--stride 2`).
+That makes a view about eight times as fast as eight rounds of full patches.
+The depths then differ by a median 0.6% from that slow run.
+Each half sweep starts one thread per pixel of its colour, so its jobs span half the width.
+With one thread per pixel, half the threads of each group of 32 did nothing.
+The maps stay the same to the bit.
 
 `pipeline.py` drops each depth with a cost past `--cost-max`.
 It saves the depth and the normal maps in `stage1/`.
@@ -88,14 +94,18 @@ A frame of the screen then waits about 1.5 ms, and 2.5 ms in the worst 5%.
 
 Every 20 ms the tool times a probe: a job of one thread.
 On a free GPU the probe takes about 0.2 ms.
-A probe slower than 1 ms means another app ran on the GPU first.
+A video player or the desktop makes it wait behind their short jobs, often over 1 ms.
+Those apps stay smooth anyway, since our jobs are short.
+So the GPU counts as busy only when a probe takes 2 ms more than the fastest probe so far.
+Then another app held the GPU for longer than one of our jobs, as a game does.
+With 1 ms as the line, mpv and a chat app made the tool sleep 457 s of a 13 min run.
 Then the tool sleeps after each batch, up to four times the batch's time.
 The sleep halves for each second in which the GPU stays free.
 A pass that met a busy GPU doesn't change the block size.
 
 The jobs of a half sweep share one seed, so they give the same maps as one big job.
 The tests check that.
-A paced view takes about 5 s, and a greedy view (`--greedy`) about 3.2 s.
+With the old eight rounds and full patches, a paced view took about 5 s, and a greedy one 3.2 s.
 
 Each step puts the settings of all its jobs in one buffer.
 `Gpu.buffer` uploads big arrays in 8 MB chunks.
@@ -115,6 +125,11 @@ The tool writes the kept depths to `depth/`.
 ## The fourth step joins the points into one cloud
 
 `fusion.py` turns each kept depth into a 3D point.
+Each view first sums its points per voxel, with one sort.
+Four threads load and sum the views side by side.
+Then one sort puts all the views' voxels in order, and one pass sums each voxel.
+The number of views that saw a voxel is its number of rows.
+Merging the grid again for each view, or in batches, took over a minute on the bathroom.
 The size of one pixel at the mid depth sets the voxel size.
 Each voxel spans two such pixels.
 Each voxel sums the points, the normals, and the colours that fall in it.

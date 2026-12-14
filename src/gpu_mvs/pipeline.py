@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -20,7 +21,14 @@ from gpu_mvs import __version__
 from gpu_mvs.colmap import load_model
 from gpu_mvs.colmap_types import Model
 from gpu_mvs.consistency import ConsistencyOptions, fuse_depths
-from gpu_mvs.fusion import FusionOptions, VoxelAccumulator, pixel_footprint, view_points, voxel_size
+from gpu_mvs.fusion import (
+    FusionOptions,
+    VoxelAccumulator,
+    pixel_footprint,
+    view_points,
+    voxel_size,
+    voxel_sums,
+)
 from gpu_mvs.gpu import Gpu
 from gpu_mvs.images import cache_image, load_rgb, to_gray
 from gpu_mvs.neighbours import Selection, depth_range, seed_map, select_neighbours
@@ -30,6 +38,7 @@ from gpu_mvs.ply import write_ply
 from gpu_mvs.views import View, make_views, observed_points
 
 Log = Callable[[str], None]
+FUSION_THREADS = 4  # views loaded and summed at once; more would crowd the desktop's CPU
 
 
 def _silent(_message: str) -> None:
@@ -41,7 +50,9 @@ class DenseOptions:
     max_size: int | None = 2000  # longest side of the working resolution (None = full size)
     neighbours: int = 5  # neighbour views per reference view
     cost_max: float = 0.5  # PatchMatch costs above this are discarded
-    patch: PatchOptions = field(default_factory=lambda: PatchOptions(iterations=8, samples=5))
+    patch: PatchOptions = field(  # as the CLI: about 8x as fast as 8 rounds of full patches
+        default_factory=lambda: PatchOptions(iterations=3, samples=2, stride=2)
+    )
     consistency: ConsistencyOptions = field(default_factory=ConsistencyOptions)
     fusion: FusionOptions = field(default_factory=FusionOptions)
     adapter: str | None = None  # substring of the Vulkan adapter name
@@ -144,11 +155,17 @@ def _fuse(
     voxel = voxel_size(footprints, opts.fusion.voxel_scale)
     log(f"fusion: voxel {voxel:.5f} (scale {opts.fusion.voxel_scale})")
     acc = VoxelAccumulator(voxel)
-    for index in done:
+
+    def sums_of(index: int) -> tuple:
         depth = np.load(depth_dir / f"{index:06d}.npy")
         normal = np.load(_stage1_paths(stage1, index)[1])
         rgb = load_rgb(out / "cache" / f"{views[index].image_id:06d}.npy")
-        acc.add(*view_points(views[index], depth, normal, rgb), view=index)
+        return voxel_sums(*view_points(views[index], depth, normal, rgb), voxel)
+
+    # Loading and summing a view is numpy work that releases the GIL: a few threads share it.
+    with ThreadPoolExecutor(FUSION_THREADS) as pool:
+        for index, sums in zip(done, pool.map(sums_of, done), strict=True):
+            acc.add_sums(index, *sums)
     xyz, normals, colour = acc.result(opts.fusion.min_views)
     write_ply(out / "fused.ply", xyz, normals, colour, acc.visibility(opts.fusion.min_views))
     return {"voxel": voxel, "points": len(xyz), "fused_views": len(done)}

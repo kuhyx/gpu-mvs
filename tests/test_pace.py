@@ -74,7 +74,8 @@ def test_resize_limits():
 
 
 def test_a_pass_that_met_a_busy_gpu_does_not_resize():
-    pacer, t = make_pacer([0.01])
+    pacer, t = make_pacer([0.0002, 0.01], probe_every=0.0)
+    pacer.settle(lambda: None)  # a free GPU: the fastest probe
     pacer.begin()
     pacer.settle(lambda: setattr(t, "now", t.now + 0.005))
     pacer.resize("a", 0.005)
@@ -105,8 +106,16 @@ def test_settle_without_begin_counts_no_time():
     assert pacer.settle(lambda: setattr(t, "now", t.now + 0.005)) == 0.0
 
 
+def test_short_waits_behind_other_programs_do_not_count_as_busy():
+    pacer, _ = make_pacer([0.0002, 0.0015, 0.002, 0.0003], probe_every=0.0)
+    for _ in range(4):  # a video player's short jobs: the probe waits under busy_margin
+        pacer.settle(lambda: None)
+    assert pacer.busy_probes == 0 and pacer.backoff == 0.0
+
+
 def test_a_slow_probe_backs_off_up_to_the_limit_then_recovers():
-    pacer, t = make_pacer([0.01] * 6, probe_every=0.0, max_backoff=4.0, half_life=1.0)
+    pacer, t = make_pacer([0.0002] + [0.01] * 6, probe_every=0.0, max_backoff=4.0, half_life=1.0)
+    pacer.settle(lambda: None)  # a free GPU: the fastest probe
     pacer.begin()
     job = 0.002
 

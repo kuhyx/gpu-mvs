@@ -21,7 +21,8 @@ struct Params {
     samples: u32,
     seed: u32,
     row0: u32,  // first row of this job (a job can cover one block of tiles)
-    col0: u32,  // first column of this job
+    col0: u32,  // first column of this job (sweep: first thread column, see sweep)
+    stride: u32,  // window stride: 2 reads every other pixel of the window
 };
 
 @group(0) @binding(0) var<storage, read> P: Params;
@@ -82,14 +83,15 @@ fn window_cost(j: u32, px: u32, py: u32, m: vec3<f32>, c: f32) -> f32 {
     let h = nb_meta[4u * j + 2u];
     let a = 12u * j;
     let r = i32(P.radius);
-    let n = f32((2 * r + 1) * (2 * r + 1));
+    let s = i32(P.stride);
+    var n = 0.0;
     var sa = 0.0;
     var sb = 0.0;
     var saa = 0.0;
     var sbb = 0.0;
     var sab = 0.0;
-    for (var dy: i32 = -r; dy <= r; dy = dy + 1) {
-        for (var dx: i32 = -r; dx <= r; dx = dx + 1) {
+    for (var dy: i32 = -r; dy <= r; dy = dy + s) {
+        for (var dx: i32 = -r; dx <= r; dx = dx + s) {
             // A window that leaves the reference image is invalid (clamping would repeat edge
             // pixels, which matches too easily).
             let rx = i32(px) + dx;
@@ -111,6 +113,7 @@ fn window_cost(j: u32, px: u32, py: u32, m: vec3<f32>, c: f32) -> f32 {
                 return 1.0;
             }
             let av = ref_img[u32(ry) * P.width + u32(rx)];
+            n = n + 1.0;
             sa = sa + av;
             sb = sb + bv;
             saa = saa + av * av;
@@ -199,14 +202,13 @@ fn init_state(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // One checkerboard half-sweep: pixels with (x + y) % 2 == parity. They read only the other
 // colour (not written in this dispatch) and their own state, so there are no races.
+// Thread column i of row y runs pixel x = 2 i + (y + parity) % 2, so the dispatch is half the
+// image wide and no thread idles (with one thread per pixel, half of each warp would wait).
 @compute @workgroup_size(16, 16, 1)
 fn sweep(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let x = gid.x + P.col0;
     let y = gid.y + P.row0;
+    let x = 2u * (gid.x + P.col0) + ((y + P.parity) & 1u);
     if (x >= P.width || y >= P.height) {
-        return;
-    }
-    if (((x + y) & 1u) != P.parity) {
         return;
     }
     let p = y * P.width + x;

@@ -1,8 +1,8 @@
 """Fusion of per-view depth maps into one coloured point cloud on a voxel grid.
 
-Views are added one at a time. Each voxel keeps running sums (position, normal, colour), a
-point count and the number of views that contributed. Memory is bounded by the number of
-occupied voxels, not by the number of pixels.
+Each view sums its points per voxel (position, normal, colour, point count). The grid merges
+those per-view voxels once at the end; a voxel's number of rows is the number of views that saw
+it. Memory is bounded by the per-view voxels (a few per pixel footprint), not by the pixels.
 """
 
 from __future__ import annotations
@@ -47,72 +47,95 @@ def pack_voxels(xyz: np.ndarray, voxel: float) -> np.ndarray:
     return (ijk[:, 0] << 42) | (ijk[:, 1] << 21) | ijk[:, 2]
 
 
+def _run_starts(sorted_keys: np.ndarray) -> np.ndarray:
+    """First index of each run of equal keys."""
+    if len(sorted_keys) == 0:
+        return np.zeros(0, np.int64)
+    return np.flatnonzero(np.concatenate([[True], sorted_keys[1:] != sorted_keys[:-1]]))
+
+
+def voxel_sums(
+    xyz: np.ndarray, normals: np.ndarray, colour: np.ndarray, voxel: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One view's points summed per voxel: (sorted keys, sums (x y z nx ny nz r g b), counts).
+
+    One sort, then one reduceat over the sorted rows; this is the per-view work, and it releases
+    the GIL, so views can run on several threads (pipeline.py does that).
+    """
+    keys = pack_voxels(xyz, voxel)
+    order = np.argsort(keys, kind="stable")
+    keys = keys[order]
+    starts = _run_starts(keys)
+    if len(keys) == 0:
+        return keys, np.zeros((0, 9), np.float32), np.zeros(0, np.int32)
+    feats = np.hstack([xyz, normals, colour])[order]
+    sums = np.add.reduceat(feats, starts, axis=0).astype(np.float32)
+    counts = np.diff(np.append(starts, len(keys))).astype(np.int32)
+    return keys[starts], sums, counts
+
+
 class VoxelAccumulator:
-    """Sorted voxel keys with per-voxel sums; merged view by view."""
+    """Per-view voxel sums, merged into one grid when the result is asked for.
+
+    Each view adds its voxels (keys, sums, point counts). The merge sorts all of them once, so
+    a voxel's rows lie together, ordered by view; one reduceat then sums each voxel, and the
+    number of rows of a voxel is the number of views that saw it. Merging the grid again for
+    each view, or in batches of views, re-sorted the growing grid and took over a minute.
+    """
 
     def __init__(self, voxel: float) -> None:
         self.voxel = voxel
-        self.keys = np.zeros(0, np.int64)
-        self.sums = np.zeros((0, 9))  # x y z, nx ny nz, r g b
-        self.points = np.zeros(0, np.int64)
-        self.views = np.zeros(0, np.int64)
-        self._seen: list[tuple[np.ndarray, np.ndarray]] = []  # (voxel keys, view index) per add
+        self._chunks: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = []
+        self._merged: tuple | None = None
 
     def add(self, xyz: np.ndarray, normals: np.ndarray, colour: np.ndarray, view: int = 0) -> None:
         """Add the points of view number `view` (already in the world frame)."""
-        if len(xyz) == 0:
-            return
-        keys = pack_voxels(xyz, self.voxel)
-        uniq, inverse = np.unique(keys, return_inverse=True)
-        self._seen.append((uniq, np.full(len(uniq), view, np.int64)))
-        feats = np.hstack([xyz, normals, colour])
-        sums = np.stack(
-            [np.bincount(inverse, weights=feats[:, c], minlength=len(uniq)) for c in range(9)],
-            axis=1,
-        )
-        self._merge(uniq, sums, np.bincount(inverse, minlength=len(uniq)))
+        self.add_sums(view, *voxel_sums(xyz, normals, colour, self.voxel))
 
-    def _merge(self, keys: np.ndarray, sums: np.ndarray, counts: np.ndarray) -> None:
-        if len(self.keys) == 0:
-            self.keys, self.sums, self.points = keys, sums, counts
-            self.views = np.ones(len(keys), np.int64)
-            return
-        pos = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
-        found = self.keys[pos] == keys
-        self.sums[pos[found]] += sums[found]
-        self.points[pos[found]] += counts[found]
-        self.views[pos[found]] += 1
-        new = ~found
-        if not new.any():
-            return
-        all_keys = np.concatenate([self.keys, keys[new]])
-        order = np.argsort(all_keys, kind="stable")
-        self.keys = all_keys[order]
-        self.sums = np.concatenate([self.sums, sums[new]])[order]
-        self.points = np.concatenate([self.points, counts[new]])[order]
-        self.views = np.concatenate([self.views, np.ones(int(new.sum()), np.int64)])[order]
+    def add_sums(self, view: int, keys: np.ndarray, sums: np.ndarray, counts: np.ndarray) -> None:
+        """Add one view's voxel_sums."""
+        self._chunks.append((view, keys, sums, counts))
+        self._merged = None
+
+    def _merge(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(voxel start rows (N+1,), sums (N, 9), point counts (N,), view of each row)."""
+        if self._merged is None:
+            chunks = sorted(self._chunks, key=lambda c: c[0])  # stable: equal views keep order
+            keys = np.concatenate([np.zeros(0, np.int64), *(c[1] for c in chunks)])
+            views = np.concatenate(
+                [np.zeros(0, np.int64)] + [np.full(len(c[1]), c[0], np.int64) for c in chunks]
+            )
+            order = np.argsort(keys, kind="stable")  # by voxel, then by view
+            keys = keys[order]
+            starts = _run_starts(keys)
+            bounds = np.append(starts, len(keys))
+            if len(keys):
+                sums = np.concatenate([c[2] for c in chunks])[order]
+                counts = np.concatenate([c[3] for c in chunks]).astype(np.int64)[order]
+                sums = np.add.reduceat(sums, starts, axis=0, dtype=np.float64)
+                counts = np.add.reduceat(counts, starts)
+            else:
+                sums, counts = np.zeros((0, 9)), np.zeros(0, np.int64)
+            self._merged = (bounds, sums, counts, views[order])
+        return self._merged
 
     def result(self, min_views: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Mean position, unit normal and colour of every voxel seen by >= min_views views."""
-        return self._fused(self.views >= min_views)
+        bounds, sums, counts, _ = self._merge()
+        keep = np.diff(bounds) >= min_views
+        return self._fused(sums[keep], counts[keep])
 
     def visibility(self, min_views: int) -> tuple[np.ndarray, np.ndarray]:
         """Views of each kept voxel (same order as result): (start offsets (N+1,), view indices)."""
-        keep = self.views >= min_views
-        if not self._seen:
-            return np.zeros(1, np.int64), np.zeros(0, np.int64)
-        keys = np.concatenate([k for k, _ in self._seen])
-        views = np.concatenate([v for _, v in self._seen])
-        order = np.lexsort((views, keys))  # by voxel, then by view
-        keys, views = keys[order], views[order]
-        voxel_of = np.searchsorted(self.keys, keys)  # every key is in self.keys
-        mine = keep[voxel_of]
-        counts = self.views[keep]
-        return np.concatenate([[0], np.cumsum(counts)]), views[mine]
+        bounds, _, _, views = self._merge()
+        seen = np.diff(bounds)
+        keep = seen >= min_views
+        rows = np.repeat(keep, seen)
+        return np.concatenate([[0], np.cumsum(seen[keep])]), views[rows]
 
-    def _fused(self, keep: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        sums = self.sums[keep]
-        count = self.points[keep][:, None].astype(np.float64)
+    @staticmethod
+    def _fused(sums: np.ndarray, counts: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        count = counts[:, None].astype(np.float64)
         xyz = sums[:, 0:3] / count
         normals = sums[:, 3:6] / np.maximum(
             np.linalg.norm(sums[:, 3:6], axis=1, keepdims=True), 1e-12

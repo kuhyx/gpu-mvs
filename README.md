@@ -41,7 +41,8 @@ These flags count the most:
 
 - `--max-size 2000` sets the long side of each photo, and `0` keeps the full size.
 - `--neighbours 5` sets the count of neighbour photos for each photo.
-- `--iterations 8` sets the rounds of PatchMatch.
+- `--iterations 3` sets the rounds of PatchMatch.
+- `--stride 2` reads every other pixel of each patch; `1` reads all of them, which is slower.
 - `--cost-max 0.5` drops weak points, and a low cap keeps few but sure points.
 - `--min-views 2` sets the count of photos that must back each depth.
 - `--job-ms 2` caps how long each GPU job runs, in ms.

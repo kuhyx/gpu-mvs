@@ -129,7 +129,8 @@ def test_row_bands_give_the_same_maps_as_one_job(gpu, dataset):
 
 def test_paced_jobs_give_the_same_maps_as_one_job(gpu, dataset):
     whole = run_view(*_view0_args(gpu, dataset), PatchOptions(iterations=2, samples=2))
-    pacer = Pacer(target=1e-9, batch=1e-9)  # jobs too long: they halve every pass
+    # Jobs too long: they halve every pass. A busy probe (llvmpipe shares the CPU) would stop that.
+    pacer = Pacer(target=1e-9, batch=1e-9, busy_margin=float("inf"))
     paced_gpu = Gpu(pacer=pacer)
     paced = run_view(*_view0_args(paced_gpu, dataset), PatchOptions(iterations=2, samples=2))
     _same(whole, paced)

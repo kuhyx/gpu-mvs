@@ -1,7 +1,8 @@
 """PatchMatch depth and normal estimation for one reference view, on the GPU.
 
 Shaders: shaders/patchmatch.wgsl (init_state, sweep). Each sweep is a checkerboard half-pass:
-parity 0 then 1, once per iteration.
+parity 0 then 1, once per iteration. A half-pass runs one thread per pixel of its colour, so its
+jobs cover an image half as wide (half_width).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from gpu_mvs.gpu import Gpu
 from gpu_mvs.views import View
 
 SHADERS = ("common.wgsl", "patchmatch.wgsl")
-PARAMS_FMT = "IIIIffffffIIIII"  # matches struct Params in patchmatch.wgsl
+PARAMS_FMT = "IIIIffffffIIIIII"  # matches struct Params in patchmatch.wgsl
 MAX_NEIGHBOURS = 16  # fixed-size cost array in shaders/patchmatch.wgsl
 
 
@@ -26,6 +27,7 @@ class PatchOptions:
     iterations: int = 3
     samples: int = 3  # random-search candidates per sweep
     seed: int = 1
+    stride: int = 1  # window stride: 2 reads every other pixel (a quarter of the reads)
     band_rows: int = (
         0  # fixed rows per GPU job; 0 = the GPU's pacer sizes the jobs (none: whole image)
     )
@@ -69,6 +71,11 @@ def pack_neighbours(
         mat,
         np.concatenate([np.asarray(g, np.float32).ravel() for g in grays]),
     )
+
+
+def half_width(width: int) -> int:
+    """Threads per row of a checkerboard half sweep: one per pixel of one colour."""
+    return (width + 1) // 2
 
 
 def run_view(
@@ -116,11 +123,12 @@ def run_view(
             values = (
                 ref.width, ref.height, len(nbs), opts.radius,
                 ref.k[0, 0], ref.k[1, 1], ref.k[0, 2], ref.k[1, 2],
-                dmin, dmax, parity, opts.samples, seed, row0, col0,
+                dmin, dmax, parity, opts.samples, seed, row0, col0, opts.stride,
             )  # fmt: skip
             return struct.pack("<" + PARAMS_FMT, *values)
 
-        gpu.run_tiled(SHADERS, entry, params, static, (ref.width, ref.height), opts.band_rows)
+        cols = ref.width if entry == "init_state" else half_width(ref.width)
+        gpu.run_tiled(SHADERS, entry, params, static, (cols, ref.height), opts.band_rows)
 
     run("init_state", 0)
     for _ in range(opts.iterations):
