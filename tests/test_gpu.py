@@ -43,3 +43,10 @@ def test_load_shader_concatenates_files():
 def test_groups_for_rounds_up():
     assert groups_for(16, 16) == (1, 1, 1)
     assert groups_for(17, 1) == (2, 1, 1)
+
+
+def test_without_a_hint_the_best_ranked_adapter_wins(monkeypatch):
+    monkeypatch.delenv(ADAPTER_ENV, raising=False)
+    ranks = {"DiscreteGPU": 0, "IntegratedGPU": 1, "VirtualGPU": 2, "CPU": 3}
+    best = min(ranks.get(a["type"], 9) for a in list_adapters())
+    assert ranks.get(pick_adapter().info["adapter_type"], 9) == best
