@@ -86,6 +86,7 @@ The tests use that room.
 | --- | --- | --- | --- | --- |
 | Synthetic room (`gpu-mvs synth`) | 6 views, 320x240 | whole `dense` run, RTX 3090 (NVK) | about 1.5 s | all fused points within 2 cm of the true walls (median 0.16 cm) |
 | Bathroom photos | 168 views, 12 MP, at 2000x1499 | `dense` with its defaults, RTX 3090 (NVK) | 2 min 6 s | 3.59 M points from all 168 views |
+| Bathroom photos | same input | `dense --greedy` (whole-image GPU jobs; the screen may stutter) | 1 min 40 s | 3.59 M points from all 168 views |
 | Bathroom photos | same input | `dense`, old defaults (8 rounds, full patches, one-by-one fusion) | 16 min 32 s | 3.59 M points from all 168 views |
 | Bathroom photos | same input | OpenMVS `DensifyPointCloud --max-resolution 2000`, Ryzen 9 7900X3D, 24 threads | 30 min 45 s, then a crash | no cloud (segfault in the last step) |
 | Bathroom cloud | 3.59 M points | OpenMVS `ReconstructMesh` on 2 CPU cores | 11 min 34 s | mesh of 1.05 M vertices, 2.10 M faces |
@@ -93,6 +94,7 @@ The tests use that room.
 The PC ran other jobs at the same time: OpenMVS, a second `gpu-mvs` run, and a film.
 That load slows the GPU runs a bit: alone, a view takes about 0.45 s, and here 0.49 s.
 The 2 min 6 s split: 82 s PatchMatch, 21 s consistency, 17 s fusion, 6 s to decode the photos.
+With `--greedy`: 65 s PatchMatch, 11 s consistency, 15 s fusion, 9 s to decode the photos.
 
 ## Some scenes still beat the tool
 
